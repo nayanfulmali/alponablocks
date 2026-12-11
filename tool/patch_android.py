@@ -60,6 +60,14 @@ android {
         checkReleaseBuilds = false
         abortOnError = false
     }
+    buildTypes {
+        getByName("release") {
+            // R8 stripped WorkManager's database (pulled in by the ads SDK)
+            // and the app crashed on start. Keep the release build unshrunk.
+            isMinifyEnabled = false
+            isShrinkResources = false
+        }
+    }
 }
 
 val alponaKeyFile = rootProject.file("key.properties")
@@ -97,6 +105,12 @@ android {
     lint {
         checkReleaseBuilds = false
         abortOnError = false
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            shrinkResources false
+        }
     }
 }
 
