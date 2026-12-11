@@ -1,1 +1,145 @@
+name: Build Alpona Blocks
 
+# Runs on every push to main, on version tags (v1.0.0 ...) and by hand from the
+# Actions tab ("Run workflow").
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write # lets the tag build attach files to a GitHub Release
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Flutter version
+        run: flutter --version
+
+      - name: Generate Android project
+        run: |
+          flutter create --platforms=android --org com.nayanfulmali --project-name alpona_blocks .
+          # flutter create must never replace our own code:
+          grep -q "AlponaApp" lib/main.dart || { echo "lib/main.dart was overwritten!"; exit 1; }
+          rm -f test/widget_test.dart
+
+      - name: Patch Android project (API 36, AdMob, icons, signing)
+        env:
+          ADMOB_APP_ID: ${{ secrets.ADMOB_APP_ID }}
+        run: python3 tool/patch_android.py
+
+      - name: Install packages
+        run: flutter pub get
+
+      - name: Analyze (only real errors fail the build)
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: Run tests
+        run: flutter test
+
+      - name: Set up release signing key (only if you added the secrets)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > android/app/upload.jks
+            {
+              echo "storePassword=$KEYSTORE_PASSWORD"
+              echo "keyPassword=${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
+              echo "keyAlias=$KEY_ALIAS"
+              echo "storeFile=$GITHUB_WORKSPACE/android/app/upload.jks"
+            } > android/key.properties
+            echo "SIGNED=yes" >> "$GITHUB_ENV"
+          else
+            echo "SIGNED=no" >> "$GITHUB_ENV"
+            echo "::warning::No signing key found. Building with the debug key - fine for testing, NOT accepted by Google Play."
+          fi
+
+      - name: Choose ad IDs (real if secrets exist, Google test IDs otherwise)
+        env:
+          BANNER: ${{ secrets.ADMOB_BANNER_ID }}
+          INTERSTITIAL: ${{ secrets.ADMOB_INTERSTITIAL_ID }}
+          REWARDED: ${{ secrets.ADMOB_REWARDED_ID }}
+          APP_ID: ${{ secrets.ADMOB_APP_ID }}
+          PRIVACY: ${{ vars.PRIVACY_URL }}
+        run: |
+          DEFINES=""
+          [ -n "$BANNER" ] && DEFINES="$DEFINES --dart-define=ADMOB_BANNER_ID=$BANNER"
+          [ -n "$INTERSTITIAL" ] && DEFINES="$DEFINES --dart-define=ADMOB_INTERSTITIAL_ID=$INTERSTITIAL"
+          [ -n "$REWARDED" ] && DEFINES="$DEFINES --dart-define=ADMOB_REWARDED_ID=$REWARDED"
+          [ -n "$PRIVACY" ] && DEFINES="$DEFINES --dart-define=PRIVACY_URL=$PRIVACY"
+          echo "DART_DEFINES=$DEFINES" >> "$GITHUB_ENV"
+          if [ -n "$BANNER" ] && [ -n "$INTERSTITIAL" ] && [ -n "$REWARDED" ] && [ -n "$APP_ID" ]; then
+            echo "ADS=real" >> "$GITHUB_ENV"
+          else
+            echo "ADS=test" >> "$GITHUB_ENV"
+            echo "::warning::Using Google TEST ads. Add the four ADMOB_* secrets before publishing."
+          fi
+
+      - name: Guard - a version tag must be a real, signed, real-ads build
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          [ "$SIGNED" = "yes" ] || { echo "Tag builds need the signing secrets."; exit 1; }
+          [ "$ADS" = "real" ] || { echo "Tag builds need all four ADMOB_* secrets."; exit 1; }
+
+      - name: Build APK (for installing on your phone)
+        run: flutter build apk --release --build-number=${{ github.run_number }} $DART_DEFINES
+
+      - name: Build AAB (the file Google Play wants)
+        run: flutter build appbundle --release --build-number=${{ github.run_number }} $DART_DEFINES
+
+      - name: Collect files
+        run: |
+          mkdir -p dist
+          cp build/app/outputs/flutter-apk/app-release.apk dist/AlponaBlocks.apk
+          cp build/app/outputs/bundle/release/app-release.aab dist/AlponaBlocks.aab
+          ls -lh dist
+          {
+            echo "### Alpona Blocks build #${{ github.run_number }}"
+            echo "- Signed with your upload key: **$SIGNED**"
+            echo "- Ads: **$ADS**"
+            if [ "$ADS" = "test" ]; then echo "- Test ads only. Do not publish this build."; fi
+            if [ "$SIGNED" = "no" ]; then echo "- Debug-signed. Fine for testing on your phone, but Google Play will reject it."; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: AlponaBlocks-apk
+          path: dist/AlponaBlocks.apk
+
+      - name: Upload AAB
+        uses: actions/upload-artifact@v4
+        with:
+          name: AlponaBlocks-aab
+          path: dist/AlponaBlocks.aab
+
+      - name: Attach to GitHub Release (tag builds)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/AlponaBlocks.apk
+            dist/AlponaBlocks.aab
