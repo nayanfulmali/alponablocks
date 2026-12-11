@@ -1,0 +1,5 @@
+analyzer:
+  errors:
+    # Keep CI focused on real errors; style hints should never block a build.
+    unused_import: warning
+    unused_local_variable: warning

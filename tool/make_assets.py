@@ -1,0 +1,248 @@
+#!/usr/bin/env python3
+"""Generates every binary asset for Alpona Blocks from code.
+
+Everything here is original (synthesised sounds, procedurally drawn artwork),
+so there are no third-party licences to worry about.
+
+Outputs (already committed, re-run only if you want to change them):
+  assets/audio/*.wav                    in-game sound effects
+  tool/icons/...                        Android launcher icons (copied by CI)
+  store_assets/icon_512.png             Play Store icon
+  store_assets/feature_graphic.png      Play Store feature graphic (1024x500)
+
+Requires: numpy, Pillow
+"""
+import math
+import os
+import wave
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SR = 44100
+
+
+# --------------------------------------------------------------------- audio
+def _env(n, attack=0.004, decay=6.0):
+    t = np.arange(n) / SR
+    a = np.minimum(1.0, t / attack)
+    return a * np.exp(-decay * t)
+
+
+def _tone(freq, dur, decay=7.0, harmonics=((1, 1.0), (2, 0.35), (3, 0.12))):
+    n = int(SR * dur)
+    t = np.arange(n) / SR
+    wave_ = sum(amp * np.sin(2 * math.pi * freq * h * t) for h, amp in harmonics)
+    return wave_ * _env(n, decay=decay)
+
+
+def _mix(parts, total):
+    out = np.zeros(int(SR * total))
+    for start, sig in parts:
+        i = int(SR * start)
+        j = min(len(out), i + len(sig))
+        out[i:j] += sig[: j - i]
+    return out
+
+
+def _save(name, sig, gain=0.8):
+    peak = float(np.max(np.abs(sig))) or 1.0
+    data = (sig / peak * gain * 32767).astype(np.int16)
+    path = os.path.join(ROOT, "assets", "audio", name)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(SR)
+        w.writeframes(data.tobytes())
+
+
+def make_audio():
+    note = {"C5": 523.25, "D5": 587.33, "E5": 659.25, "G5": 783.99,
+            "A5": 880.0, "C6": 1046.5, "E6": 1318.5, "G4": 392.0,
+            "E4": 329.63, "C4": 261.63}
+
+    # Soft wooden "tock" when a block is placed.
+    n = int(SR * 0.12)
+    t = np.arange(n) / SR
+    freq = 210 - 70 * t / 0.12
+    place = np.sin(2 * math.pi * np.cumsum(freq) / SR) * _env(n, 0.002, 30)
+    place += 0.25 * np.random.RandomState(1).randn(n) * _env(n, 0.001, 90)
+    _save("place.wav", place, 0.7)
+
+    _save("tap.wav", _tone(880, 0.07, decay=45, harmonics=((1, 1.0), (2, 0.2))), 0.5)
+
+    n = int(SR * 0.16)
+    t = np.arange(n) / SR
+    bad = np.sign(np.sin(2 * math.pi * 120 * t)) * 0.4 * _env(n, 0.003, 18)
+    bad += np.sin(2 * math.pi * 90 * t) * _env(n, 0.003, 18)
+    _save("bad.wav", bad, 0.5)
+
+    def run(names, step, tail):
+        parts = [(i * step, _tone(note[nm], 0.55, decay=7.5)) for i, nm in enumerate(names)]
+        return _mix(parts, step * len(names) + tail)
+
+    _save("clear1.wav", run(["C5", "E5", "G5"], 0.065, 0.45))
+    _save("clear2.wav", run(["C5", "E5", "G5", "C6"], 0.06, 0.55))
+    _save("clear3.wav", run(["C5", "E5", "G5", "C6", "E6"], 0.055, 0.75))
+
+    parts = [(0.0, _tone(note["G4"], 0.7, decay=4.5)),
+             (0.22, _tone(note["E4"], 0.7, decay=4.5)),
+             (0.44, _tone(note["C4"], 1.0, decay=3.5))]
+    _save("over.wav", _mix(parts, 1.5))
+
+
+# --------------------------------------------------------------------- art
+CREAM = (251, 243, 228)
+SAND = (243, 228, 200)
+SINDOOR = (179, 38, 30)
+GOLD = (239, 143, 0)
+LEAF = (46, 125, 50)
+INDIGO = (21, 101, 192)
+RED = (198, 40, 40)
+MOTIF = (216, 190, 146)
+
+
+def _bez(p0, p1, p2, steps=24):
+    pts = []
+    for i in range(steps + 1):
+        u = i / steps
+        x = (1 - u) ** 2 * p0[0] + 2 * (1 - u) * u * p1[0] + u * u * p2[0]
+        y = (1 - u) ** 2 * p0[1] + 2 * (1 - u) * u * p1[1] + u * u * p2[1]
+        pts.append((x, y))
+    return pts
+
+
+def petal(cx, cy, radius, angle, width=0.38):
+    """Polygon for one petal pointing along `angle`."""
+    local = _bez((0, 0), (radius * 0.55, -radius * width), (radius, 0))
+    local += _bez((radius, 0), (radius * 0.55, radius * width), (0, 0))[1:]
+    ca, sa = math.cos(angle), math.sin(angle)
+    return [(cx + x * ca - y * sa, cy + x * sa + y * ca) for x, y in local]
+
+
+def flower(draw, cx, cy, radius, color, petals=8, width=5, fill=None):
+    for i in range(petals):
+        pts = petal(cx, cy, radius, 2 * math.pi * i / petals)
+        if fill:
+            draw.polygon(pts, fill=fill)
+        draw.line(pts + [pts[0]], fill=color, width=width, joint="curve")
+
+
+def rosette(draw, cx, cy, radius, color, s=1.0):
+    flower(draw, cx, cy, radius, color, petals=12, width=max(1, int(5 * s)))
+    flower(draw, cx, cy, radius * 0.66, color, petals=8, width=max(1, int(4 * s)))
+    for i in range(24):
+        a = 2 * math.pi * i / 24
+        r = radius * 1.12
+        d = max(2, radius * 0.035)
+        x, y = cx + math.cos(a) * r, cy + math.sin(a) * r
+        draw.ellipse([x - d, y - d, x + d, y + d], fill=color)
+    r3 = radius * 0.3
+    draw.ellipse([cx - r3, cy - r3, cx + r3, cy + r3], outline=color,
+                 width=max(1, int(4 * s)))
+
+
+def block(draw, x, y, size, color):
+    r = size * 0.22
+    pad = size * 0.04
+    draw.rounded_rectangle([x + pad, y + pad, x + size - pad, y + size - pad],
+                           radius=r, fill=color)
+    lighter = tuple(min(255, int(c + (255 - c) * 0.35)) for c in color)
+    draw.rounded_rectangle(
+        [x + size * 0.18, y + size * 0.14, x + size * 0.68, y + size * 0.28],
+        radius=size * 0.07, fill=lighter)
+
+
+def logo_layer(size, with_background):
+    """The logo on a transparent (or cream) square canvas."""
+    S = size * 4  # supersample
+    img = Image.new("RGBA", (S, S), CREAM + (255,) if with_background else (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    c = S / 2
+    rosette(d, c, c, S * 0.42, SINDOOR, s=S / 700)
+    b = S * 0.17
+    block(d, c - b, c - b, b, RED)
+    block(d, c, c - b, b, GOLD)
+    block(d, c - b, c, b, INDIGO)
+    block(d, c, c, b, LEAF)
+    return img.resize((size, size), Image.LANCZOS)
+
+
+def make_icons():
+    out = os.path.join(ROOT, "tool", "icons")
+    # Legacy square + round icons.
+    legacy = {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}
+    for name, px in legacy.items():
+        d = os.path.join(out, f"mipmap-{name}")
+        os.makedirs(d, exist_ok=True)
+        base = logo_layer(px * 2, True)
+        # square with rounded corners
+        mask = Image.new("L", base.size, 0)
+        ImageDraw.Draw(mask).rounded_rectangle([0, 0, *base.size], radius=base.size[0] * 0.22, fill=255)
+        sq = Image.new("RGBA", base.size, (0, 0, 0, 0))
+        sq.paste(base, (0, 0), mask)
+        sq.resize((px, px), Image.LANCZOS).save(os.path.join(d, "ic_launcher.png"))
+        cm = Image.new("L", base.size, 0)
+        ImageDraw.Draw(cm).ellipse([0, 0, *base.size], fill=255)
+        rd = Image.new("RGBA", base.size, (0, 0, 0, 0))
+        rd.paste(base, (0, 0), cm)
+        rd.resize((px, px), Image.LANCZOS).save(os.path.join(d, "ic_launcher_round.png"))
+
+    # Adaptive icon foreground (108dp canvas, art inside the 66dp safe zone).
+    fg = {"mdpi": 108, "hdpi": 162, "xhdpi": 216, "xxhdpi": 324, "xxxhdpi": 432}
+    for name, px in fg.items():
+        d = os.path.join(out, f"mipmap-{name}")
+        os.makedirs(d, exist_ok=True)
+        canvas = Image.new("RGBA", (px, px), (0, 0, 0, 0))
+        art = logo_layer(int(px * 0.62), False)
+        off = (px - art.size[0]) // 2
+        canvas.paste(art, (off, off), art)
+        canvas.save(os.path.join(d, "ic_launcher_foreground.png"))
+
+    store = os.path.join(ROOT, "store_assets")
+    os.makedirs(store, exist_ok=True)
+    logo_layer(512, True).convert("RGB").save(os.path.join(store, "icon_512.png"))
+
+
+def _font(size, bold=True):
+    for path in (
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+    ):
+        if os.path.exists(path):
+            return ImageFont.truetype(path, size)
+    return ImageFont.load_default()
+
+
+def make_feature_graphic():
+    W, H = 1024 * 2, 500 * 2
+    img = Image.new("RGB", (W, H), CREAM)
+    d = ImageDraw.Draw(img)
+    for y in range(H):  # soft vertical gradient
+        t = y / H
+        col = tuple(int(CREAM[i] * (1 - t) + SAND[i] * t) for i in range(3))
+        d.line([(0, y), (W, y)], fill=col)
+    for cx, cy in ((0, 0), (W, 0), (0, H), (W, H)):
+        rosette(d, cx, cy, 420, MOTIF, s=1.4)
+    rosette(d, W * 0.78, H * 0.5, 300, SINDOOR, s=1.4)
+    b = 100
+    ox, oy = W * 0.78 - b, H * 0.5 - b
+    block(d, ox, oy, b, RED)
+    block(d, ox + b, oy, b, GOLD)
+    block(d, ox, oy + b, b, INDIGO)
+    block(d, ox + b, oy + b, b, LEAF)
+    d.text((110, 300), "Alpona Blocks", font=_font(150), fill=(59, 31, 20))
+    d.text((116, 500), "A calm block puzzle woven from", font=_font(54, False), fill=(138, 106, 85))
+    d.text((116, 570), "Bengali folk art", font=_font(54, False), fill=(138, 106, 85))
+    d.text((116, 700), "Drag  •  Clear lines  •  Relax", font=_font(48), fill=SINDOOR)
+    img = img.resize((1024, 500), Image.LANCZOS)
+    img.save(os.path.join(ROOT, "store_assets", "feature_graphic.png"))
+
+
+if __name__ == "__main__":
+    make_audio()
+    make_icons()
+    make_feature_graphic()
+    print("assets written")
