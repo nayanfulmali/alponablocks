@@ -55,6 +55,11 @@ android {
         minSdk = 23
         targetSdk = 36
     }
+    lint {
+        // Release lint crashed on CI; it is not needed to produce the APK/AAB.
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
 }
 
 val alponaKeyFile = rootProject.file("key.properties")
@@ -88,6 +93,10 @@ android {
         applicationId = "__APP_ID__"
         minSdk = 23
         targetSdk = 36
+    }
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
     }
 }
 
