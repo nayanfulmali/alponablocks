@@ -59,8 +59,8 @@ android {
 
 val alponaKeyFile = rootProject.file("key.properties")
 if (alponaKeyFile.exists()) {
-    val alponaProps = java.util.Properties()
-    alponaKeyFile.inputStream().use { alponaProps.load(it) }
+    val alponaProps = Properties()
+    alponaKeyFile.inputStream().use { stream -> alponaProps.load(stream) }
     android {
         signingConfigs {
             create("upload") {
@@ -127,6 +127,10 @@ def patch_gradle():
     if "Alpona Blocks overrides" in text:
         print("gradle already patched")
         return
+    if path == kts and "import java.util.Properties" not in text:
+        # Kotlin DSL: `java.util...` is shadowed by Gradle's `java` extension,
+        # so Properties must be imported at the very top of the file.
+        text = "import java.util.Properties\n" + text
     write(path, text + block.replace("__APP_ID__", APPLICATION_ID))
     print(f"patched {os.path.relpath(path, ROOT)}")
 
