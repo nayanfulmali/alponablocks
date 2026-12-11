@@ -12,6 +12,7 @@ class Sfx {
   final AudioPlayer _place = AudioPlayer();
   final AudioPlayer _clear = AudioPlayer();
   final AudioPlayer _misc = AudioPlayer();
+  final AudioPlayer _ui = AudioPlayer();
   bool _ready = false;
 
   Future<void> init() async {
@@ -19,6 +20,7 @@ class Sfx {
       await _place.setReleaseMode(ReleaseMode.stop);
       await _clear.setReleaseMode(ReleaseMode.stop);
       await _misc.setReleaseMode(ReleaseMode.stop);
+      await _ui.setReleaseMode(ReleaseMode.stop);
       _ready = true;
     } catch (_) {
       _ready = false;
@@ -29,7 +31,7 @@ class Sfx {
     if (!_ready || !_storage.sound) return;
     try {
       await p.stop();
-      await p.play(AssetSource('audio/$file'), volume: 0.8);
+      await p.play(AssetSource('audio/$file'), volume: 0.9);
     } catch (_) {
       // Sound must never crash the game.
     }
@@ -37,8 +39,17 @@ class Sfx {
 
   void place() => _play(_place, 'place.wav');
 
-  void clear(int lines) =>
-      _play(_clear, lines >= 3 ? 'clear3.wav' : (lines == 2 ? 'clear2.wav' : 'clear1.wav'));
+  void clear(int lines) => _play(
+      _clear,
+      lines >= 4
+          ? 'clear4.wav'
+          : (lines == 3
+              ? 'clear3.wav'
+              : (lines == 2 ? 'clear2.wav' : 'clear1.wav')));
+
+  void perfect() => _play(_clear, 'perfect.wav');
+
+  void pick() => _play(_ui, 'pick.wav');
 
   void gameOver() => _play(_misc, 'over.wav');
 
@@ -59,5 +70,6 @@ class Sfx {
     _place.dispose();
     _clear.dispose();
     _misc.dispose();
+    _ui.dispose();
   }
 }

@@ -18,6 +18,11 @@ void paintBlock(
     rect.deflate(rect.width * 0.04),
     Radius.circular(rect.width * 0.22),
   );
+  // Soft contact shadow under the block gives it a raised, tactile look.
+  canvas.drawRRect(
+    r.shift(Offset(0, rect.height * 0.05)),
+    Paint()..color = Colors.black.withOpacity(0.16 * opacity),
+  );
   final paint = Paint()
     ..shader = LinearGradient(
       begin: Alignment.topLeft,
@@ -30,6 +35,15 @@ void paintBlock(
       stops: const [0.0, 0.55, 1.0],
     ).createShader(rect);
   canvas.drawRRect(r, paint);
+
+  // Thin light rim.
+  canvas.drawRRect(
+    r.deflate(rect.width * 0.02),
+    Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = max(1.0, rect.width * 0.035)
+      ..color = Colors.white.withOpacity(0.22 * opacity),
+  );
 
   final shine = RRect.fromRectAndRadius(
     Rect.fromLTWH(
@@ -44,6 +58,18 @@ void paintBlock(
     shine,
     Paint()..color = Colors.white.withOpacity(0.35 * opacity),
   );
+}
+
+/// Draws a four-point sparkle star.
+void paintSparkle(Canvas canvas, Offset c, double r, Color color) {
+  if (r <= 0.5) return;
+  final path = Path()
+    ..moveTo(c.dx, c.dy - r)
+    ..quadraticBezierTo(c.dx, c.dy, c.dx + r, c.dy)
+    ..quadraticBezierTo(c.dx, c.dy, c.dx, c.dy + r)
+    ..quadraticBezierTo(c.dx, c.dy, c.dx - r, c.dy)
+    ..quadraticBezierTo(c.dx, c.dy, c.dx, c.dy - r);
+  canvas.drawPath(path, Paint()..color = color);
 }
 
 /// Draws a small eight-petal alpona flower.
@@ -206,6 +232,13 @@ class BoardPainter extends CustomPainter {
       Radius.circular(cell * 0.35),
     );
     canvas.drawRRect(plate, Paint()..color = theme.boardFill);
+    canvas.drawRRect(
+      plate,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2
+        ..color = theme.boardLine,
+    );
 
     // Faint centre rosette (alpona motif) under the blocks.
     paintRosette(
@@ -292,7 +325,7 @@ class BoardPainter extends CustomPainter {
           );
         }
         final rng = Random(cc.index * 7 + e.id);
-        for (var i = 0; i < 3; i++) {
+        for (var i = 0; i < 5; i++) {
           final a = rng.nextDouble() * 2 * pi;
           final dist = cell * (0.4 + rng.nextDouble() * 1.1) * t;
           final p = _Particle(
@@ -306,6 +339,14 @@ class BoardPainter extends CustomPainter {
             p.size * (1.0 - t),
             Paint()..color = p.color.withOpacity(1.0 - t),
           );
+          if (i == 0) {
+            paintSparkle(
+              canvas,
+              p.origin + p.velocity,
+              cell * 0.3 * (1.0 - t),
+              Colors.white.withOpacity(0.9 * (1.0 - t)),
+            );
+          }
         }
       }
       // A petal bloom over each cleared line.
@@ -323,6 +364,12 @@ class BoardPainter extends CustomPainter {
         canvas.drawRect(
           Rect.fromLTWH(c * cell, 0, cell, size.height).inflate(t * 6),
           bloom,
+        );
+      }
+      if (e.lines >= 3 || e.perfect) {
+        canvas.drawRRect(
+          plate,
+          Paint()..color = Colors.white.withOpacity(0.35 * (1.0 - t)),
         );
       }
       if (e.lines >= 2 || e.perfect) {

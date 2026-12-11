@@ -94,7 +94,11 @@ class _GameScreenState extends State<GameScreen>
       _shownEventId = e.id;
       if (e.lines > 0) {
         _totalLines += e.lines;
-        services.sfx.clear(e.lines);
+        if (e.perfect) {
+          services.sfx.perfect();
+        } else {
+          services.sfx.clear(e.lines);
+        }
         services.sfx.haptic(strong: true);
         _fx.forward(from: 0);
         _popup = e.perfect
@@ -153,6 +157,7 @@ class _GameScreenState extends State<GameScreen>
     final stack = _stackKey.currentContext?.findRenderObject() as RenderBox?;
     if (stack == null) return;
     AppServices.of(context).sfx.haptic();
+    AppServices.of(context).sfx.pick();
     setState(() {
       _dragIndex = index;
       _dragPoint = stack.globalToLocal(global);
@@ -480,6 +485,13 @@ class _GameScreenState extends State<GameScreen>
                             decoration: BoxDecoration(
                               color: theme.accent.withOpacity(0.92),
                               borderRadius: BorderRadius.circular(24),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withOpacity(0.25),
+                                  blurRadius: 14,
+                                  offset: const Offset(0, 4),
+                                ),
+                              ],
                             ),
                             child: Text(
                               _popup!,

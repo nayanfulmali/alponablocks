@@ -58,39 +58,120 @@ def _save(name, sig, gain=0.8):
         w.writeframes(data.tobytes())
 
 
-def make_audio():
-    note = {"C5": 523.25, "D5": 587.33, "E5": 659.25, "G5": 783.99,
-            "A5": 880.0, "C6": 1046.5, "E6": 1318.5, "G4": 392.0,
-            "E4": 329.63, "C4": 261.63}
+def _lowpass(sig, cutoff):
+    """One-pole low-pass filter (softens harsh digital edges)."""
+    a = 1.0 - math.exp(-2 * math.pi * cutoff / SR)
+    out = np.empty_like(sig)
+    y = 0.0
+    for i, x in enumerate(sig):
+        y += a * (x - y)
+        out[i] = y
+    return out
 
-    # Soft wooden "tock" when a block is placed.
-    n = int(SR * 0.12)
+
+def _reverb(sig, wet=0.22, rt=0.55, seed=7):
+    """Small synthetic room: decaying filtered noise convolved via FFT."""
+    rs = np.random.RandomState(seed)
+    n = int(SR * rt)
     t = np.arange(n) / SR
-    freq = 210 - 70 * t / 0.12
-    place = np.sin(2 * math.pi * np.cumsum(freq) / SR) * _env(n, 0.002, 30)
-    place += 0.25 * np.random.RandomState(1).randn(n) * _env(n, 0.001, 90)
-    _save("place.wav", place, 0.7)
+    ir = rs.randn(n) * np.exp(-6.5 * t / rt)
+    ir = _lowpass(ir, 5000)
+    ir /= np.sqrt(np.sum(ir ** 2)) or 1.0
+    size = 1
+    while size < len(sig) + n:
+        size *= 2
+    wet_sig = np.fft.irfft(np.fft.rfft(sig, size) * np.fft.rfft(ir, size), size)
+    wet_sig = wet_sig[: len(sig) + n]
+    out = np.zeros(len(wet_sig))
+    out[: len(sig)] += sig * (1.0 - wet)
+    out += wet_sig * wet * 1.6
+    return out
 
-    _save("tap.wav", _tone(880, 0.07, decay=45, harmonics=((1, 1.0), (2, 0.2))), 0.5)
 
+def _bell(freq, dur, decay=5.0, bright=1.0):
+    """Glassy marimba/bell note: inharmonic partials, each fading at its own rate."""
+    n = int(SR * dur)
+    t = np.arange(n) / SR
+    partials = ((1.0, 1.0, 1.0), (2.76, 0.30 * bright, 1.8),
+                (5.40, 0.12 * bright, 2.8), (8.93, 0.05 * bright, 4.0))
+    out = np.zeros(n)
+    for ratio, amp, dk in partials:
+        out += amp * np.sin(2 * math.pi * freq * ratio * t) * np.exp(-decay * dk * t)
+    out *= np.minimum(1.0, t / 0.003)
+    return out
+
+
+def _fade(sig, ms=12):
+    k = int(SR * ms / 1000)
+    sig = sig.copy()
+    sig[-k:] *= np.linspace(1.0, 0.0, k)
+    return sig
+
+
+def make_audio():
+    rs = np.random.RandomState(3)
+    # Pentatonic notes (always pleasant, never clash).
+    N = {"C4": 261.63, "D4": 293.66, "E4": 329.63, "G4": 392.0, "A4": 440.0,
+         "C5": 523.25, "D5": 587.33, "E5": 659.25, "G5": 783.99, "A5": 880.0,
+         "C6": 1046.5, "D6": 1174.7, "E6": 1318.5, "G6": 1568.0}
+
+    # Soft wooden "tok" when a block lands: body thump + tiny click + warm note.
     n = int(SR * 0.16)
     t = np.arange(n) / SR
-    bad = np.sign(np.sin(2 * math.pi * 120 * t)) * 0.4 * _env(n, 0.003, 18)
-    bad += np.sin(2 * math.pi * 90 * t) * _env(n, 0.003, 18)
-    _save("bad.wav", bad, 0.5)
+    freq = 190 - 90 * np.minimum(1.0, t / 0.08)
+    body = np.sin(2 * math.pi * np.cumsum(freq) / SR) * np.exp(-26 * t)
+    click = _lowpass(rs.randn(n), 3500) * np.exp(-220 * t) * 0.35
+    note = 0.18 * _bell(N["C5"], 0.16, decay=9.0)
+    place = _fade(_reverb(body + click + note, wet=0.12, rt=0.25))
+    _save("place.wav", place, 0.85)
 
-    def run(names, step, tail):
-        parts = [(i * step, _tone(note[nm], 0.55, decay=7.5)) for i, nm in enumerate(names)]
-        return _mix(parts, step * len(names) + tail)
+    # Light pluck when a block is picked up.
+    n = int(SR * 0.10)
+    t = np.arange(n) / SR
+    f = 520 + 340 * np.minimum(1.0, t / 0.05)
+    pick = np.sin(2 * math.pi * np.cumsum(f) / SR) * np.exp(-34 * t)
+    pick += 0.25 * np.sin(2 * math.pi * 2 * np.cumsum(f) / SR) * np.exp(-50 * t)
+    _save("pick.wav", _fade(pick * np.minimum(1.0, t / 0.002)), 0.45)
 
-    _save("clear1.wav", run(["C5", "E5", "G5"], 0.065, 0.45))
-    _save("clear2.wav", run(["C5", "E5", "G5", "C6"], 0.06, 0.55))
-    _save("clear3.wav", run(["C5", "E5", "G5", "C6", "E6"], 0.055, 0.75))
+    # Soft UI tap.
+    _save("tap.wav", _fade(_bell(N["A5"], 0.12, decay=14.0, bright=0.4)), 0.5)
 
-    parts = [(0.0, _tone(note["G4"], 0.7, decay=4.5)),
-             (0.22, _tone(note["E4"], 0.7, decay=4.5)),
-             (0.44, _tone(note["C4"], 1.0, decay=3.5))]
-    _save("over.wav", _mix(parts, 1.5))
+    # Gentle "not here" thud (no harsh buzz).
+    n = int(SR * 0.20)
+    t = np.arange(n) / SR
+    f = 150 - 55 * np.minimum(1.0, t / 0.12)
+    bad = np.sin(2 * math.pi * np.cumsum(f) / SR) * np.exp(-16 * t)
+    bad += 0.12 * _lowpass(rs.randn(n), 900) * np.exp(-40 * t)
+    _save("bad.wav", _fade(bad * np.minimum(1.0, t / 0.004)), 0.55)
+
+    def run(names, step, tail, decay=5.0, wet=0.28, rt=0.7):
+        parts = [(i * step, _bell(N[nm], 0.9, decay=decay)) for i, nm in enumerate(names)]
+        # a soft low "bloom" under the run
+        base = _bell(N[names[0]] / 2, 0.8, decay=4.0, bright=0.2) * 0.35
+        parts.append((0.0, base))
+        sig = _mix(parts, step * len(names) + tail)
+        return _fade(_reverb(sig, wet=wet, rt=rt))
+
+    _save("clear1.wav", run(["C5", "E5", "G5"], 0.07, 0.45))
+    _save("clear2.wav", run(["C5", "E5", "G5", "C6"], 0.065, 0.55))
+    _save("clear3.wav", run(["C5", "E5", "G5", "C6", "E6"], 0.06, 0.7))
+    _save("clear4.wav", run(["C5", "E5", "G5", "C6", "E6", "G6"], 0.055, 0.9, wet=0.32, rt=0.9))
+
+    # Perfect clear: a short bright fanfare with a held chord.
+    parts = []
+    for i, nm in enumerate(["C5", "E5", "G5", "C6", "E6", "G6"]):
+        parts.append((i * 0.075, _bell(N[nm], 1.4, decay=3.2)))
+    for nm in ("C5", "G5", "E6"):
+        parts.append((0.5, _bell(N[nm], 1.6, decay=2.4)))
+    _save("perfect.wav", _fade(_reverb(_mix(parts, 2.3), wet=0.34, rt=1.2)), 0.9)
+
+    # Game over: warm, slow, descending - sad but not harsh.
+    parts = [(0.0, _bell(N["G5"], 1.2, decay=3.0, bright=0.5)),
+             (0.28, _bell(N["E5"], 1.2, decay=3.0, bright=0.5)),
+             (0.56, _bell(N["D5"], 1.2, decay=3.0, bright=0.5)),
+             (0.9, _bell(N["C5"], 1.8, decay=2.4, bright=0.5)),
+             (0.9, _bell(N["C4"], 1.8, decay=2.4, bright=0.2) * 0.6)]
+    _save("over.wav", _fade(_reverb(_mix(parts, 2.8), wet=0.35, rt=1.1)), 0.8)
 
 
 # --------------------------------------------------------------------- art
