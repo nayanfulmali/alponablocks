@@ -1,7 +1,5 @@
 name: Build Alpona Blocks
 
-# Runs on every push to main, on version tags (v1.0.0 ...) and by hand from the
-# Actions tab ("Run workflow").
 on:
   push:
     branches: [main, master]
@@ -9,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write # lets the tag build attach files to a GitHub Release
+  contents: write
 
 jobs:
   build:
@@ -38,7 +36,6 @@ jobs:
       - name: Generate Android project
         run: |
           flutter create --platforms=android --org com.nayanfulmali --project-name alpona_blocks .
-          # flutter create must never replace our own code:
           grep -q "AlponaApp" lib/main.dart || { echo "lib/main.dart was overwritten!"; exit 1; }
           rm -f test/widget_test.dart
 
