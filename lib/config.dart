@@ -5,9 +5,9 @@
 /// matching repository secrets exist, so no code edit is ever needed.
 class AppConfig {
   static const String appName = 'Alpona Blocks';
-  static const String developer = 'Nayan Family';
+  static const String developer = 'Nayan Fulmali';
   static const String contactEmail = 'info@nayanfulmali.com';
-  static const String version = '1.0.0';
+  static const String version = '1.1.0';
 
   /// Set by CI (GitHub Pages URL of docs/privacy.html).
   static const String privacyUrl = String.fromEnvironment(
